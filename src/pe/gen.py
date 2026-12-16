@@ -9,7 +9,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from .execute import Limits, run
-from .lang import compile_source
+from .lang import compile_all, compile_source
 from .problem import SOURCE_EXTS, Problem, ProblemError
 
 
@@ -64,6 +64,27 @@ def _find_gen(problem: Problem, name: str) -> Path:
     raise ProblemError(f"ジェネレータ gen/{name} がありません")
 
 
+def problem_sources(problem: Problem) -> list[Path]:
+    """問題で使うソースすべて（ジェネレータ、validator、ジャッジ、解）。"""
+    srcs: list[Path] = []
+    for g in problem.groups:
+        if g.gen:
+            try:
+                srcs.append(_find_gen(problem, g.gen))
+            except ProblemError:
+                pass
+    if problem.validator is not None:
+        srcs.append(problem.validator)
+    try:
+        _, judge = problem.judge_source()
+        if judge is not None:
+            srcs.append(judge)
+    except ProblemError:
+        pass
+    srcs += [s.path for s in problem.solutions]
+    return srcs
+
+
 def generate(problem: Problem) -> GenReport:
     rep = GenReport(ok=True)
     tests = problem.tests_dir
@@ -74,6 +95,9 @@ def generate(problem: Problem) -> GenReport:
     if logs.exists():
         shutil.rmtree(logs)
     logs.mkdir(parents=True)
+
+    # 使うソースを先に並列でコンパイルしておく（続けて pe run で使う解とジャッジも含める）
+    compile_all(problem, problem_sources(problem))
 
     gen_limits = Limits(time=10.0, memory=2048)
     for gi, g in enumerate(problem.groups):

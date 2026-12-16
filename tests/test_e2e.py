@@ -196,3 +196,29 @@ def test_eps_uses_generated_checker(contest, monkeypatch, capsys):
     out = check(p, capsys)
     assert out["ok"], out
     assert (p / "build" / "generated" / "eps_checker.cpp").exists()
+
+
+def test_pch_is_used(contest, monkeypatch, capsys, tmp_path):
+    """bits/stdc++.h・testlib.h・yukicoder.h の PCH が作られ、GCC が実際に使う。"""
+    import subprocess
+
+    from pe.lang import CXX, CXXFLAGS, _pch_dir, _pch_flags, assets_include_dir, write_constraints_header
+    from pe.problem import load_problem
+
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+    _pch_dir.cache_clear()
+    try:
+        p = new(contest, "pch", "special", monkeypatch, capsys)
+        write_constraints_header(load_problem(p))
+        for rel, header in [("sol/main.cpp", "bits/stdc++.h"), ("validator.cpp", "testlib.h"), ("checker.cpp", "yukicoder.h")]:
+            src = p / rel
+            flags = _pch_flags(src)
+            gch = _pch_dir() / f"{header}.gch"
+            assert gch.exists()
+            cmd = [CXX, *CXXFLAGS, "-H", "-fsyntax-only", *flags, "-I", str(assets_include_dir())]
+            r = subprocess.run(cmd + ["-I", str(p / "build" / "include"), str(src)], capture_output=True, text=True)
+            assert r.returncode == 0, r.stderr
+            assert f"! {gch}" in r.stderr, (header, r.stderr[:500])
+        assert check(p, capsys)["ok"]
+    finally:
+        _pch_dir.cache_clear()

@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 
 from .execute import Limits
 from .judge import CaseResult, judge_case
-from .lang import compile_source
+from .lang import compile_all, compile_source
 from .problem import Problem, ProblemError, Solution, Subtask
 
 SEVERITY = ["AC", "WA", "RE", "MLE", "TLE", "JF"]
@@ -145,6 +145,7 @@ def run_solutions(problem: Problem, names: list[str] | None = None, jobs: int | 
 
     sols = [problem.solution(n) for n in names] if names else problem.solutions
     judge_type, judge_src = problem.judge_source()
+    compile_all(problem, ([judge_src] if judge_src else []) + [s.path for s in sols], jobs)
     checker_cmd = None
     if judge_type != "normal":
         if judge_src is None:
