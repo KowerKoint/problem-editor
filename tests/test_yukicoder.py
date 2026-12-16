@@ -30,6 +30,12 @@ class FakeYukicoder:
         self.code = {"langId": "", "source": "", "status": ""}
         self.validator = {"langId": "", "source": "", "status": "", "latestCheck": 0, "testCaseLatest": 0}
         self.log = []
+        self.max_body = None  # 本物は合計 20 MB を超えると 413
+        # 本物は code / validator を PUT した直後の GET で、前の結果を返すことがある。
+        # lag > 0 なら、PUT のあと lag 回は前の結果を返し、1 回 WJ を返してから新しい結果を返す
+        self.lag = 0
+        self.queue = {"code": [], "validator": []}
+
 
     def touch(self):
         self.validator["testCaseLatest"] = time.time_ns()
@@ -68,6 +74,8 @@ def make_handler(state: FakeYukicoder, token: str):
                 )
             if (fm := re.fullmatch(r"file/(in|out)", rest)) and method == "POST":
                 body = self._body()
+                if state.max_body is not None and len(body) > state.max_body:
+                    return self._send(413, {"Message": "request body too large"})
                 boundary = self.headers["Content-Type"].split("boundary=")[1].encode()
                 names = []
                 for part in body.split(b"--" + boundary)[1:-1]:
@@ -92,12 +100,16 @@ def make_handler(state: FakeYukicoder, token: str):
                 return self._send(200, {})
             if rest in ("code", "validator"):
                 target = state.code if rest == "code" else state.validator
+                if method == "GET" and state.queue[rest]:
+                    return self._send(200, state.queue[rest].pop(0))
                 if method == "GET":
                     # 本物はテストケースの変更から 10 秒後に validator を自動で走らせる。ここではすぐ終わったことにする
                     if rest == "validator" and target["source"] and target["testCaseLatest"] >= target["latestCheck"]:
                         target["latestCheck"] = time.time_ns() + 1
                     return self._send(200, target)
                 if method == "PUT":
+                    old = dict(target)
+                    state.queue[rest] = [old] * state.lag + ([{**old, "status": "WJ"}] if state.lag else [])
                     target.update(json.loads(self._body()))
                     target["status"] = "AC"
                     if rest == "validator":
@@ -196,6 +208,34 @@ def test_upload_and_resync(contest, server, monkeypatch, capsys):
     out = upload(p, capsys)
     assert any("ジャッジコードを消す" in a for a in out["actions"])
     assert server.code["source"] == ""
+
+
+def test_upload_splits_on_413(contest, server, monkeypatch, capsys):
+    """1 回のアップロードが大きすぎて 413 になったら、半分に分けて送り直す。"""
+    p = new(contest, "big", "normal", monkeypatch, capsys)
+    fast(p)
+    (p / "problem.toml").write_text((p / "problem.toml").read_text().replace("problem_id = 0", "problem_id = 123"))
+    server.max_body = 3_000_000  # max ケース（約 2 MB）1 つなら通るが、2 つまとめると通らない
+    out = upload(p, capsys)
+    assert out["ok"], out
+    assert len(server.files["in"]) == len(server.files["out"]) == 13
+    posts = [path for m, path in server.log if m == "POST"]
+    assert len(posts) > 2  # in と out を 1 回ずつでは送れていない
+
+
+def test_upload_waits_for_new_validator_result(contest, server, monkeypatch, capsys):
+    """validator / ジャッジコードを送った直後に前の結果（RE / CE）が返っても、それを新しい結果と取り違えない。"""
+    monkeypatch.setattr("pe.yukicoder.STALE_GRACE", 5.0)  # 問い合わせの間隔（3 秒）より長くする
+    p = new(contest, "stale", "special", monkeypatch, capsys)
+    fast(p)
+    (p / "problem.toml").write_text((p / "problem.toml").read_text().replace("problem_id = 0", "problem_id = 123"))
+    t = time.time_ns()
+    server.validator.update(langId="cpp23_gnu", source="// 古い validator", status="RE", testCaseLatest=t, latestCheck=t + 1)
+    server.code.update(langId="cpp23_gnu", source="// 古い checker", status="CE")
+    server.lag = 1
+    out = upload(p, capsys)
+    assert out["ok"], out
+    assert not any("古い可能性" in w for w in out["warnings"]), out
 
 
 def test_upload_errors(contest, server, monkeypatch, capsys):

@@ -27,7 +27,12 @@ DEFAULT_API = "https://yukicoder.me/api"
 CPP_LANG = "cpp23_gnu"
 PY_LANG = "python3"
 JUDGE_TYPE = {"normal": 0, "special": 1, "reactive": 2}
-BATCH_BYTES = 20 * 1024 * 1024  # 1 リクエスト 30 MiB までなので余裕を持たせる
+# 実物の上限は「合計 20 MB（プロトコルのデータ含む）」で、超えると HTTP 413 になる（2026-12-16 に確認）。
+# 余裕を持たせて 1 リクエスト 15 MB にまとめ、それでも 413 なら半分に分けて送り直す。
+BATCH_BYTES = 15_000_000
+# ジャッジコードを送ったあと、コンパイル中の状態がこの秒数見えなければ、その時点の結果を使う
+STALE_GRACE = 30.0
+FILE_MAX_BYTES = 19_000_000
 
 
 # ---------------------------------------------------------------- export
@@ -173,7 +178,9 @@ def export(problem: Problem) -> Export:
 
 
 class ApiError(ProblemError):
-    pass
+    def __init__(self, message: str, status: int | None = None):
+        super().__init__(message)
+        self.status = status
 
 
 class Client:
@@ -195,7 +202,7 @@ class Client:
         except urllib.error.HTTPError as e:
             msg = e.read().decode(errors="replace")[:500]
             hint = {401: "（トークンが正しいか、この問題のものか確認してください）", 403: "（この問題の編集権限がないか、入力が不正です）"}
-            raise ApiError(f"{method} {path} が失敗しました: HTTP {e.code} {msg}{hint.get(e.code, '')}") from None
+            raise ApiError(f"{method} {path} が失敗しました: HTTP {e.code} {msg}{hint.get(e.code, '')}", e.code) from None
         except urllib.error.URLError as e:
             raise ApiError(f"{method} {path} に接続できません: {e.reason}") from None
         if not body:
@@ -250,8 +257,11 @@ def _batches(files: list[Path]) -> list[list[Path]]:
     out, cur, size = [], [], 0
     for f in files:
         n = f.stat().st_size + 512
-        if n > BATCH_BYTES:
-            raise ProblemError(f"{f.name} が大きすぎます（{n // 1024 // 1024} MiB）")
+        if n > FILE_MAX_BYTES:
+            raise ProblemError(
+                f"{f.name} が大きすぎます（{n / 1e6:.1f} MB）。yukicoder の API は 1 回のアップロードが 20 MB まで"
+                "（運営に連絡すれば上げられる場合がある）なので、ケースを小さくしてください"
+            )
         if cur and size + n > BATCH_BYTES:
             out.append(cur)
             cur, size = [], 0
@@ -260,6 +270,22 @@ def _batches(files: list[Path]) -> list[list[Path]]:
     if cur:
         out.append(cur)
     return out
+
+
+def _upload_batch(client: Client, pid: int, which: str, batch: list[Path], rep: UploadReport) -> None:
+    """batch を送る。大きすぎる（HTTP 413）なら半分に分けて送り直す。"""
+    try:
+        res = client.upload_files(pid, which, batch)
+    except ApiError as e:
+        if e.status == 413 and len(batch) > 1:
+            mid = len(batch) // 2
+            _upload_batch(client, pid, which, batch[:mid], rep)
+            _upload_batch(client, pid, which, batch[mid:], rep)
+            return
+        raise
+    saved = (res or {}).get("FileNames") if isinstance(res, dict) else None
+    if saved is not None and sorted(saved) != sorted(f.name for f in batch):
+        rep.errors.append(f"{which}: 保存されたファイル名が違います: {saved}")
 
 
 def _sync_cases(client: Client, pid: int, ex: Export, state: dict, rep: UploadReport, dry: bool) -> None:
@@ -289,10 +315,7 @@ def _sync_cases(client: Client, pid: int, ex: Export, state: dict, rep: UploadRe
         for name in extra:
             client.request("DELETE", f"/v1/problems/{pid}/file/{which}/{name}")
         for batch in _batches(send):
-            res = client.upload_files(pid, which, batch)
-            saved = (res or {}).get("FileNames") if isinstance(res, dict) else None
-            if saved is not None and sorted(saved) != sorted(f.name for f in batch):
-                rep.errors.append(f"{which}: 保存されたファイル名が違います: {saved}")
+            _upload_batch(client, pid, which, batch, rep)
         after = {d["name"]: d["sha256"] for d in client.request("GET", f"/v1/problems/{pid}/file/{which}?detail=1") or []}
         known.clear()
         for name, f in local.items():
@@ -355,6 +378,8 @@ def upload(
         if isinstance(res, dict) and res.get("Warning"):
             rep.warnings.append(f"小課題: {res['Warning']}")
 
+    # 送り直したもの（kind → 送る直前の GET の結果）。送った直後の GET は古い結果を返すことがあるので、待つときに使う
+    replaced: dict[str, dict] = {}
     for label, kind, code in (("ジャッジコード", "code", ex.judge_code), ("validator", "validator", ex.validator)):
         cur = client.request("GET", f"/v1/problems/{pid}/{kind}") or {}
         if not code:
@@ -369,6 +394,7 @@ def upload(
         rep.actions.append(f"{label}を送る（{code[0]}）")
         if not dry_run:
             client.request("PUT", f"/v1/problems/{pid}/{kind}", json_body={"langId": code[0], "source": code[1]})
+            replaced[kind] = cur
 
     if not dry_run:
         state_path.write_text(json.dumps(state, ensure_ascii=False, indent=2))
@@ -379,15 +405,36 @@ def upload(
 
     busy = ("WJ", "Pending", "Judge", "WJ_PURE")
     if ex.judge_code:
-        res = _wait(client, f"/v1/problems/{pid}/code", lambda r: r.get("status") not in busy, timeout, interval)
+        if "code" in replaced:
+            # 送った直後は前のコードの結果が返ることがある（2026-12-16 に validator で起きた）。
+            # コンパイル中（busy）を一度見てから、終わった結果を使う。ジャッジコードの結果には時刻がないので、
+            # 速く終わって busy を見逃した場合に備えて、一定時間 busy が見えなければその時点の結果を使う。
+            seen = {"busy": False, "start": time.monotonic()}
+
+            def compiled(r):
+                if r.get("status") in busy:
+                    seen["busy"] = True
+                    return False
+                return seen["busy"] or time.monotonic() - seen["start"] > STALE_GRACE
+
+            res = _wait(client, f"/v1/problems/{pid}/code", compiled, timeout, interval)
+            if res is not None and not seen["busy"]:
+                rep.warnings.append("ジャッジコードのコンパイル中の状態を確認できませんでした。結果が古い可能性があります")
+        else:
+            res = _wait(client, f"/v1/problems/{pid}/code", lambda r: r.get("status") not in busy, timeout, interval)
         if res is None:
             rep.warnings.append("ジャッジコードのコンパイル結果を待ちきれませんでした")
         elif res.get("status") != "AC":
             rep.errors.append(f"ジャッジコードのコンパイルが失敗しました（{res.get('status')}）: {res.get('compileMessage', '')[:1000]}")
     if ex.validator:
 
+        # validator を送り直したときは、送る前の結果（latestCheck）より新しい結果を待つ。
+        # 送った直後の GET は、前の validator の結果（latestCheck > testCaseLatest を満たす）を返すことがある
+        before = int((replaced.get("validator") or {}).get("latestCheck") or 0)
+
         def validated(r):
-            return r.get("status") not in busy and int(r.get("latestCheck") or 0) > int(r.get("testCaseLatest") or 0)
+            latest = int(r.get("latestCheck") or 0)
+            return r.get("status") not in busy and latest > int(r.get("testCaseLatest") or 0) and latest > before
 
         res = _wait(client, f"/v1/problems/{pid}/validator", validated, timeout, interval)
         if res is None:
