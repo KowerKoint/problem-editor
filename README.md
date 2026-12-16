@@ -12,7 +12,7 @@
 ### Nix（flake）を使う場合
 
 ```sh
-git clone https://github.com/rainbou-kpr/problem-editor.git
+git clone https://github.com/KowerKoint/problem-editor.git
 cd problem-editor
 nix develop          # g++ / python3 / uv が入ったシェルに入る
 uv sync
@@ -31,7 +31,7 @@ sudo apt install -y g++ git curl
 curl -LsSf https://astral.sh/uv/install.sh | sh   # uv（Python も uv が用意する）
 exec $SHELL -l                                     # PATH を読み直す
 
-git clone https://github.com/rainbou-kpr/problem-editor.git
+git clone https://github.com/KowerKoint/problem-editor.git
 cd problem-editor
 uv sync
 uv run pe --version
