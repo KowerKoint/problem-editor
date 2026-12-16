@@ -1,0 +1,19 @@
+title = "{{TITLE}}"
+time_limit = 2.0     # 秒
+memory_limit = 512   # MiB
+judge = "{{JUDGE}}"  # normal / special / reactive
+
+[yukicoder]
+problem_id = 0       # yukicoder の問題 ID（Web UI で問題の枠を作ってから書く）
+ai_models = []       # 作問・テスト・レビューに使った AI のモデル名。pe upload が yukicoder に追記する
+
+[constraints]
+# 問題文・validator・generator・interactor で共有する値。C++ からは #include "constraints.h" で使える。
+N_MIN = 1
+N_MAX = 1_000_000_000
+Q_MAX = 30           # 質問回数の上限
+
+[solutions]
+# reference = "main.cpp"
+
+[solutions.expect]

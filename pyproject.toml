@@ -1,0 +1,20 @@
+[project]
+name = "problem-editor"
+version = "0.1.0"
+description = "競技プログラミングの作問を AI エージェントと進めるための CLI (pe)"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = ["jinja2>=3.1"]
+
+[project.scripts]
+pe = "pe.cli:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/pe"]
+
+[dependency-groups]
+dev = ["pytest>=8"]

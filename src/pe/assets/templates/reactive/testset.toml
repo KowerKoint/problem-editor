@@ -1,0 +1,14 @@
+# テストケース（入力ファイル）は interactor が読む。出力ファイルは空で作られる。
+
+[[group]]
+name = "sample"
+manual = ["sample_*.in"]
+
+[[group]]
+name = "random"
+gen = "random"
+count = 10
+
+[[group]]
+name = "edge"
+manual = ["edge_*.in"]

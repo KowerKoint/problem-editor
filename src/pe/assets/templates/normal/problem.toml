@@ -1,0 +1,38 @@
+title = "{{TITLE}}"
+time_limit = 2.0     # 秒
+memory_limit = 512   # MiB
+judge = "{{JUDGE}}"  # normal / special / reactive
+# eps = 1e-6         # 小数を誤差つきで比べるとき（絶対誤差か相対誤差）。checker が自動で作られる
+
+[yukicoder]
+problem_id = 0       # yukicoder の問題 ID（Web UI で問題の枠を作ってから書く）
+ai_models = []       # 作問・テスト・レビューに使った AI のモデル名。pe upload が yukicoder に追記する
+
+[constraints]
+# 問題文・validator・generator で共有する値。C++ からは #include "constraints.h" で使える。
+N_MIN = 1
+N_MAX = 200_000
+A_MIN = 1
+A_MAX = 1_000_000_000
+
+# 部分点がある場合は小課題を書く（配点の合計は 100）。小課題は testset.toml の group の集まり。
+# validator は小課題ごとに `--group <name>` 付きでも実行されるので、validator.group() で制約を検査する。
+# [[subtask]]
+# name = "small"
+# score = 30
+# groups = ["small"]
+#
+# [[subtask]]
+# name = "full"
+# score = 70
+# groups = ["small", "large", "max", "max_min", "edge"]
+
+[solutions]
+# reference = "main.cpp"     # 想定解（省略すると sol/main.*）
+
+[solutions.expect]
+# ファイル名の接頭辞（main, ac_, alt_, wa_, tle_, mle_, re_）で決まらない解の期待判定を書く
+# "greedy.cpp" = ["WA"]
+# "slow.py" = ["TLE", "WA"]
+# 部分点解（partial_*）は期待得点を書く
+# "partial_n2.cpp" = { score = 30 }

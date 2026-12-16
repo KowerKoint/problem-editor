@@ -1,0 +1,5 @@
+name = "{{NAME}}"
+
+[yukicoder]
+contest_id = 0   # yukicoder のコンテスト ID（決まったら書く）
+# API トークンはここに書かない。環境変数 YUKICODER_TOKEN で渡す。

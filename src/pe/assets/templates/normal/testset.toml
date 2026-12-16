@@ -1,0 +1,36 @@
+# テストケースの作り方。group の順に並び、ファイル名は <番号>_<group名>_<連番> になる。
+# yukicoder はファイル名の順にジャッジするので、sample を最初に置く。
+#
+# manual: manual/ 以下のファイルを glob で指定する
+# gen:    gen/ 以下のジェネレータ。第 1 引数にケース番号（1, 2, ...）、その後ろに args を渡す
+
+[[group]]
+name = "sample"
+manual = ["sample_*.in"]
+
+[[group]]
+name = "small"
+gen = "random"
+args = ["-n-max", "10"]
+count = 5
+
+[[group]]
+name = "large"
+gen = "random"
+args = ["-n-min", "100000"]
+count = 3
+
+[[group]]
+name = "max"
+gen = "max"
+count = 1
+
+[[group]]
+name = "max_min"
+gen = "max"
+args = ["-a", "1"]
+count = 1
+
+[[group]]
+name = "edge"
+manual = ["edge_*.in"]
